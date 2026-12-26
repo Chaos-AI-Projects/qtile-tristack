@@ -122,6 +122,18 @@ def scenario(c):
     ids = [w["id"] for w in c.windows()]
     check("the closed dialog is gone", dialog not in ids and a in ids and b in ids, ids)
 
+    x.open()
+    c.layout.up()
+    for key in ("client_to_next", "client_to_next", "next", "toggle_max", "toggle_max", "next",
+                "delete"):
+        before = c.window.info()["id"]
+        getattr(c.layout, key)()
+        time.sleep(0.2)
+        after = c.window.info()["id"]
+        check(f"{key}: the focused window is on screen", c.window[after].is_visible())
+        if key != "next":
+            check(f"{key}: the focus stays on its window", after == before, (before, after))
+
 
 def main():
     home = Path(tempfile.mkdtemp(prefix="tristack-e2e-"))

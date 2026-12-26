@@ -4,9 +4,9 @@ Run from the project directory with a python3 that can import libqtile:
     python3 -m unittest discover -s tests
 """
 import contextlib
+import itertools
 import signal
 import sys
-import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -18,7 +18,7 @@ from libqtile import layout
 from libqtile.config import ScreenRect
 from libqtile.group import _Group
 
-from tristack import Logger, StackTaskList, TriStack, bsp_seq, get_icon
+from tristack import StackTaskList, TriStack, bsp_seq, get_icon
 
 
 class FakeWindow:
@@ -409,6 +409,98 @@ class CommandsTest(LayoutTest):
         self.assertEqual(info["current_stack"], 0)
 
 
+class KeepFocusTest(LayoutTest):
+    """The commands that move windows or change the slots leave the focus where it was."""
+
+    def check_kept(self, g, win):
+        self.assertIs(g.current_window, win)
+        self.assertTrue(win.visible)
+        self.assertEqual({w for w in g.windows if w.visible}, set(g.layout.stacks.visibles))
+
+    def test_client_to_next_from_the_first_slot_follows_the_window(self):
+        g, (a, b, c, d) = self.make("abcd")
+        g.layout.up()
+        self.assertEqual(self.slots(g), "cb")
+        g.layout.client_to_next()
+        self.assertEqual(self.slots(g), "bc")
+        self.check_kept(g, c)
+
+    def test_client_to_next_from_a_later_slot_follows_the_window(self):
+        g, (a, b, c, d) = self.make("abcd", 3)
+        g.layout.previous()
+        self.assertEqual(self.slots(g), "dbc")
+        g.layout.client_to_next()
+        self.assertEqual(self.slots(g), "cbd")
+        self.check_kept(g, c)
+
+    def test_client_to_next_with_a_floating_window_focused_moves_nothing(self):
+        g, _ = self.make("abcd")
+        g.layout.up()
+        self.assertEqual(self.slots(g), "cb")
+        self.add_floating(g)
+        g.layout.client_to_next()
+        self.assertEqual(self.slots(g), "cb")
+        self.assertEqual(g.current_window.name, "c")
+
+    def test_toggle_max_shows_the_focused_window(self):
+        g, (a, b, c) = self.make("abc")
+        g.layout.next()
+        self.assertEqual(self.slots(g), "cb")
+        g.layout.toggle_max()
+        self.assertEqual(self.slots(g), "b")
+        self.check_kept(g, b)
+        g.layout.toggle_max()
+        self.assertEqual(self.slots(g), "bc")
+        self.check_kept(g, b)
+
+    def test_toggle_max_goes_back_to_the_number_of_slots_it_left(self):
+        g, _ = self.make("abcd")
+        g.layout.add()
+        g.layout.toggle_max()
+        g.layout.toggle_max()
+        self.assertEqual(len(self.slots(g)), 3)
+
+    def test_delete_moves_the_focused_window_to_the_new_last_slot(self):
+        g, (a, b, c, d) = self.make("abcd", 3)
+        g.layout.previous()
+        self.assertEqual(self.slots(g), "dbc")
+        g.layout.delete()
+        self.assertEqual(self.slots(g), "dc")
+        self.check_kept(g, c)
+        g.layout.delete()
+        self.assertEqual(self.slots(g), "c")
+        self.check_kept(g, c)
+
+    def test_delete_leaves_the_other_slots_alone(self):
+        g, (a, b, c, d) = self.make("abcd", 3)
+        g.layout.next()
+        g.layout.delete()
+        self.assertEqual(self.slots(g), "db")
+        self.check_kept(g, b)
+
+    def test_fewer_slots_with_a_floating_window_focused(self):
+        for key in ("toggle_max", "delete"):
+            with self.subTest(key=key):
+                g, _ = self.make("abc")
+                dialog = self.add_floating(g)
+                getattr(g.layout, key)()
+                self.assertEqual(self.slots(g), "c")
+                self.assertIs(g.current_window, dialog)
+
+    def test_after_any_three_keys(self):
+        moves = ("up", "next", "previous")
+        keeps = ("client_to_next", "toggle_max", "delete", "add")
+        for count, num_stacks in itertools.product((1, 2, 4), (1, 2, 3)):
+            for keys in itertools.product(moves + keeps, repeat=3):
+                g, _ = self.make("abcd"[:count], num_stacks)
+                for key in keys:
+                    before = g.current_window
+                    getattr(g.layout, key)()
+                    if key in keeps:
+                        self.assertIs(g.current_window, before, (count, num_stacks, keys, key))
+                    self.assertTrue(g.current_window.visible, (count, num_stacks, keys, key))
+
+
 class OptionsTest(unittest.TestCase):
     def test_defaults(self):
         t = TriStack()
@@ -462,18 +554,21 @@ class TaskListTest(LayoutTest):
                 self.assertEqual(get_icon(wm_classes), icon)
 
 
-class LoggerTest(unittest.TestCase):
-    def test_the_file_starts_again_every_60_lines(self):
-        with tempfile.TemporaryDirectory() as d:
-            path = Path(d, "log")
-            log = Logger(path)
-            for n in range(1, 60):
-                log.warning("line", n)
-            self.assertEqual(len(path.read_text().splitlines()), 59)
-            log.warning("line", 60)
-            self.assertEqual(path.read_text(), "line 60\n")
-            log.warning("line", 61)
-            self.assertEqual(path.read_text(), "line 60\nline 61\n")
+class DebugLogTest(LayoutTest):
+    def test_each_placed_window_is_logged_to_qtiles_logger_at_debug_level(self):
+        g, _ = self.make("abc", rect=(10, 20, 1000, 800))
+        with self.assertLogs("libqtile", "DEBUG") as logs:
+            g.layout_all()
+        self.assertEqual([r.levelname for r in logs.records], ["DEBUG", "DEBUG"])
+        self.assertEqual(sorted(r.getMessage() for r in logs.records),
+                         ["1000x800+10+20: slot 0 of 2 at (12, 22), size (496, 794)",
+                          "1000x800+10+20: slot 1 of 2 at (512, 22), size (496, 794)"])
+
+    def test_the_layout_opens_no_file(self):
+        with mock.patch("builtins.open") as opened:
+            g, _ = self.make("abc")
+            g.layout.up()
+        opened.assert_not_called()
 
 
 if __name__ == "__main__":

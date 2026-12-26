@@ -7,30 +7,11 @@
 # Those parts stay under Qtile's MIT licence, in LICENSE.qtile. The rest is Apache-2.0, in LICENSE.
 """TriStack, a Qtile layout that shows a few windows and keeps the rest behind them."""
 
-#from libqtile.log_utils import logger
-
 from dataclasses import dataclass
 from libqtile.layout.base import Layout, _ClientList
 from libqtile.widget import TaskList
 from libqtile.command.base import expose_command
-#from libqtile.log_utils import logger
-
-class Logger:
-  def __init__(self, f):
-    self._f = f
-    self.lines = 0
-
-  def warning(self, *a):
-    self.lines += 1
-    self.lines %= 60
-    if self.lines == 0:
-      mode = "w"
-    else:
-      mode = "a"
-    with open(self._f, mode) as fp:
-      print(*a, file=fp)
-
-logger=Logger("/tmp/tristack.log")
+from libqtile.log_utils import logger
 
 @dataclass
 class Vector:
@@ -179,8 +160,11 @@ class _StackMgr(_ClientList):
     if len(self.visibles)>self.num_stacks:
       del self.visibles[self.num_stacks:]
 
-  def dec(self):
-    self.num_stacks-=1
+  def shrink(self, slots, s):
+    # keep the window in slot s on screen: it takes the last slot left
+    if slots <= s < len(self.visibles):
+      self.visibles[slots - 1] = self.visibles[s]
+    self.num_stacks = slots
     self.trunc()
 
   def inc(self):
@@ -221,12 +205,12 @@ class _StackMgr(_ClientList):
     info["size"] = self.num_stacks
     return info
 
-  def toggle_max(self):
+  def toggle_max(self, s):
     if self.num_stacks == 1:
       self.num_stacks = self.last_stacks
     else:
       self.last_stacks = self.num_stacks
-      self.num_stacks = 1
+      self.shrink(1, s)
 
 class TriStack(Layout):
   defaults = [
@@ -363,8 +347,9 @@ class TriStack(Layout):
     c_start = (s_start + c_abs_start * s_geom + bdr_geom).ceiling()
     c_geom = ((c_abs_end - c_abs_start) * s_geom - double*bdr_geom).floor() - Vector(x=2, y=4)
 
-    logger.warning(f"{screen_rect.width}x{screen_rect.height}+{screen_rect.x}+{screen_rect.y}, view index: ",
-                   i, self.num_stacks, c_abs_start, c_abs_end, s_start, s_geom, c_start, c_geom)
+    logger.debug("%dx%d+%d+%d: slot %d of %d at %s, size %s",
+                 screen_rect.width, screen_rect.height, screen_rect.x, screen_rect.y,
+                 i, self.stacks.real_num_stacks, c_start, c_geom)
 
     client.place(
             c_start.x,
@@ -397,7 +382,7 @@ class TriStack(Layout):
   @expose_command
   def delete(self):
     if self.stacks.num_stacks > 1:
-      self.stacks.dec()
+      self.stacks.shrink(self.stacks.num_stacks - 1, self.current_stack_offset)
       self.group.layout_all()
 
   @expose_command
@@ -407,7 +392,7 @@ class TriStack(Layout):
 
   @expose_command
   def toggle_max(self):
-    self.stacks.toggle_max()
+    self.stacks.toggle_max(self.current_stack_offset)
     self.group.layout_all()
 
   @expose_command
@@ -434,9 +419,10 @@ class TriStack(Layout):
     s = self.current_stack_offset
     if s >0:
       self.stacks.popup(s)
+      self.focus_visible(0)
     else:
       self.stacks.rotate()
-    return self.group.focus(self.stacks.clients[0], False)
+      self.focus_visible(1)
 
   @expose_command
   def info(self):

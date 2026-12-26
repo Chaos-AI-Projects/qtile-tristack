@@ -71,9 +71,12 @@ TriStack binds no keys itself. These are its commands:
 | --- | --- |
 | `next`, `previous` | Focus the next or previous slot. With one slot, they do what `up` and `down` do. |
 | `up`, `down` | Replace the focused window with the next or previous hidden one. |
-| `client_to_next` | Swap the focused window into the first slot. From the first slot, rotate all the visible windows by one slot. See the known issue below. |
-| `add`, `delete` | Add or remove a slot. The last slot cannot be removed. |
-| `toggle_max` | Show the first slot alone, or go back to the earlier number of slots. |
+| `client_to_next` | Swap the focused window into the first slot. From the first slot, rotate all the visible windows by one slot. The focus stays on the window. |
+| `add`, `delete` | Add a slot, or remove the last one. If the focused window was in it, that window moves to the slot before. One slot always stays. |
+| `toggle_max` | Show the focused window alone, or go back to the earlier number of slots. The window is then in the first slot. |
+
+A floating window is not in a slot. With one focused, `next`, `previous`, `up`, `down` and
+`client_to_next` only move the focus back to a slot, and `toggle_max` shows the first slot alone.
 
 ## Options
 
@@ -102,14 +105,10 @@ StackTaskList(markup_normal="{}")
 Keep `markup_normal`, or set another `markup_` option, because the slot marks are Pango markup. The widget works only on
 groups whose layout is TriStack.
 
-## Known issues
+## Debug log
 
-- `client_to_next` does not keep the focus on the window it moved. The focus goes to the first window
-  in the layout's own list, which is usually the newest. If that window was hidden, it takes the
-  first slot, and the window that had just moved there is hidden.
-- `toggle_max` shows the first slot even when another slot has the focus, so the focused window can
-  end up hidden.
-- The layout writes a debug log to `/tmp/tristack.log`. It starts the file again every 60 lines.
+The layout logs where it places each window to Qtile's own log, at debug level. Turn that on with
+`qtile cmd-obj -o root -f debug`, and off again with `qtile cmd-obj -o root -f warning`.
 
 ## Tests
 
