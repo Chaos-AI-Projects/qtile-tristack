@@ -4,6 +4,7 @@ Run from the project directory with a python3 that can import libqtile:
     python3 -m unittest discover -s tests
 """
 import contextlib
+import signal
 import sys
 import tempfile
 import types
@@ -208,6 +209,64 @@ class ErrorsTest(LayoutTest):
         g.layout.next()
         self.assertIs(g.current_window, b)
 
+
+class AllFullscreenTest(LayoutTest):
+    """Qtile lays out no fullscreen window, so nothing trims the slots before the next key."""
+
+    def press(self, g, key):
+        """Press a key, and fail instead of waiting for ever if the layout loops."""
+        def stop(signum, frame):
+            raise AssertionError(f"{key} did not return")
+        old = signal.signal(signal.SIGALRM, stop)
+        signal.setitimer(signal.ITIMER_REAL, 0.2)
+        try:
+            getattr(g.layout, key)()
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+
+    def check_keys(self, make_group, num_stacks, keys):
+        for key in keys:
+            with self.subTest(key=key, num_stacks=num_stacks):
+                g = make_group(num_stacks)
+                self.assertLess(len(self.slots(g)), num_stacks)
+                before = g.current_window
+                self.press(g, key)
+                self.assertEqual(len(self.slots(g)), num_stacks)
+                self.assertIsNot(g.current_window, before)
+                self.assertIn(g.current_window, g.layout.stacks.visibles)
+
+    def after_closing_the_focused_window(self, num_stacks):
+        g, wins = self.make("abcde"[:num_stacks + 2], num_stacks)
+        for w in wins:
+            w.to("fullscreen")
+        g.remove(g.current_window)
+        return g
+
+    def opened_fullscreen(self, num_stacks):
+        g, _ = self.make("", num_stacks)
+        for name in "abcde"[:num_stacks + 1]:
+            w = FakeWindow(name)
+            w.state = "fullscreen"
+            g.add(w)
+        return g
+
+    def test_keys_after_closing_the_focused_window(self):
+        for num_stacks in (1, 2, 3):
+            self.check_keys(self.after_closing_the_focused_window, num_stacks, ("up", "down"))
+        self.check_keys(self.after_closing_the_focused_window, 1, ("next", "previous"))
+
+    def test_keys_when_the_windows_open_fullscreen(self):
+        for num_stacks in (1, 2, 3):
+            self.check_keys(self.opened_fullscreen, num_stacks, ("up", "down"))
+        self.check_keys(self.opened_fullscreen, 1, ("next", "previous"))
+
+    def test_fill_keeps_the_slots_in_use_and_adds_only_what_is_missing(self):
+        g, (a, b, c, d) = self.make("abcd", 3)
+        s = g.layout.stacks
+        s.visibles = [b]
+        s.fill()
+        self.assertEqual(s.visibles, [b, d, c])
 
 
 class GeometryTest(LayoutTest):

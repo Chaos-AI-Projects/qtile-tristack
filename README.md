@@ -104,9 +104,6 @@ groups whose layout is TriStack.
 
 ## Known issues
 
-- **Qtile can hang.** Every tiled window in the group has to be fullscreen, with more of them than slots.
-  Close the focused one so that there are still more windows than slots, then press `up` or `down`.
-  With one slot, `next` and `previous` hang too.
 - `client_to_next` does not keep the focus on the window it moved. The focus goes to the first window
   in the layout's own list, which is usually the newest. If that window was hidden, it takes the
   first slot, and the window that had just moved there is hidden.

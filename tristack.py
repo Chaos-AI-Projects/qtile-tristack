@@ -157,10 +157,11 @@ class _StackMgr(_ClientList):
     self.current_index = 0
 
   def fill(self):
-    while len(self.visibles) < self.real_num_stacks:
-      for c in self.clients:
-        if c not in self.visibles:
-          self.visibles.append(c)
+    for c in self.clients:
+      if len(self.visibles) >= self.real_num_stacks:
+        break
+      if c not in self.visibles:
+        self.visibles.append(c)
 
   def remove(self, client):
     # Qtile also calls this for a floating window that went fullscreen. That
