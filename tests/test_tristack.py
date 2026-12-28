@@ -119,6 +119,7 @@ class ErrorsTest(LayoutTest):
 
     def test_remove_of_a_window_never_added_returns_none(self):
         g, _ = self.make("ab")
+        g.focus_history = []
         self.assertIsNone(g.layout.remove(FakeWindow("stranger")))
         self.assertEqual(len(g.layout.clients), 2)
 
@@ -139,8 +140,9 @@ class ErrorsTest(LayoutTest):
         self.assertNotIn(last, g.layout.clients)
         self.assertIn(g.current_window, g.layout.clients)
 
-    def test_removing_a_middle_window_hands_focus_to_the_one_after_it(self):
+    def test_with_no_focus_history_a_middle_window_hands_focus_to_the_one_after_it(self):
         g, _ = self.make("abc")
+        g.focus_history = []
         s = g.layout.stacks
         s.current_index = 1
         after = s.clients[2]
@@ -178,8 +180,9 @@ class ErrorsTest(LayoutTest):
                     getattr(g.layout, key)()
                     self.assertIsNone(g.current_window)
 
-    def test_removing_the_last_window_hands_focus_to_the_one_before_it(self):
+    def test_with_no_focus_history_the_last_window_hands_focus_to_the_one_before_it(self):
         g, _ = self.make("abc")
+        g.focus_history = []
         s = g.layout.stacks
         s.current_index = 2
         before = s.clients[1]
@@ -210,6 +213,105 @@ class ErrorsTest(LayoutTest):
         self.assertIs(g.current_window, b)
 
 
+class CloseTest(LayoutTest):
+    """Closing the focused window gives the focus back to the window that had it before."""
+
+    def focus(self, g, *wins):
+        for w in wins:
+            g.focus(w)
+            self.assertIs(g.current_window, w)
+
+    def test_focus_goes_back_to_a_visible_window(self):
+        for order in itertools.permutations(range(3)):
+            with self.subTest(order=order):
+                g, wins = self.make("abc", 3)
+                other, before, closed = (wins[i] for i in order)
+                self.focus(g, other, before, closed)
+                g.remove(closed)
+                self.assertIs(g.current_window, before)
+                self.assertTrue(before.visible)
+
+    def test_a_hidden_window_comes_back_in_the_slot_of_the_closed_one(self):
+        g, (a, b, c, d) = self.make("abcd")
+        self.assertEqual(self.slots(g), "db")
+        g.focus_history = [b, c, a, d]
+        g.remove(d)
+        self.assertEqual(self.slots(g), "ab")
+        self.assertIs(g.current_window, a)
+
+        g, (a, b, c, d) = self.make("abcd")
+        g.focus_history = [c, d, a, b]
+        g.remove(b)
+        self.assertEqual(self.slots(g), "da")
+        self.assertIs(g.current_window, a)
+        self.assertTrue(a.visible)
+        self.assertFalse(c.visible)
+
+    def test_closing_one_after_another_walks_back_through_the_history(self):
+        for num_stacks in (1, 2, 3):
+            with self.subTest(num_stacks=num_stacks):
+                g, (a, b, c, d) = self.make("abcd", num_stacks)
+                self.focus(g, c, a, d, b)
+                seen = []
+                while g.windows:
+                    seen.append(g.current_window)
+                    self.assertTrue(g.current_window.visible)
+                    g.remove(g.current_window)
+                self.assertEqual(seen, [b, d, a, c])
+                self.assertIsNone(g.current_window)
+                self.assertEqual(self.slots(g), "")
+
+    def test_closing_a_window_without_the_focus_leaves_the_focus(self):
+        g, (a, b, c) = self.make("abc")
+        self.assertEqual(self.slots(g), "cb")
+        g.remove(b)
+        self.assertIs(g.current_window, c)
+        self.assertEqual(self.slots(g), "ca")
+
+    def test_the_list_position_follows_the_focus(self):
+        g, (a, b, c) = self.make("abc")
+        self.focus(g, a, c)
+        g.remove(c)
+        self.assertIs(g.layout.stacks.current_client, a)
+
+    def test_closing_a_floating_window_gives_the_focus_back(self):
+        g, (a, b, c) = self.make("abc", 3)
+        self.focus(g, a)
+        g.remove(self.add_floating(g))
+        self.assertIs(g.current_window, a)
+
+    def test_focus_goes_back_to_a_floating_window(self):
+        g, (a, b) = self.make("ab")
+        first, second = self.add_floating(g, "first"), self.add_floating(g, "second")
+        self.focus(g, second, b)
+        g.remove(b)
+        self.assertIs(g.current_window, second)
+
+    def test_a_fullscreen_window_that_was_floating_gives_the_focus_back(self):
+        g, (a, b) = self.make("ab")
+        self.add_floating(g, "other")
+        self.focus(g, a)
+        w = self.add_floating(g)
+        w.to("fullscreen")
+        g.remove(w)
+        self.assertIs(g.current_window, a)
+
+    def test_a_minimized_window_does_not_get_the_focus(self):
+        g, (a, b, c) = self.make("abc")
+        self.focus(g, b, a)
+        a.minimized = True
+        a.to("minimized")
+        self.focus(g, c)
+        g.remove(c)
+        self.assertIs(g.current_window, b)
+
+    def test_a_window_that_starts_to_float_keeps_the_focus(self):
+        g, (a, b, c) = self.make("abc")
+        c.to("floating")
+        self.assertIs(g.current_window, c)
+        self.assertEqual(self.slots(g), "ba")
+
+
 class AllFullscreenTest(LayoutTest):
     """Qtile lays out no fullscreen window, so nothing trims the slots before the next key."""
 
@@ -229,7 +331,6 @@ class AllFullscreenTest(LayoutTest):
         for key in keys:
             with self.subTest(key=key, num_stacks=num_stacks):
                 g = make_group(num_stacks)
-                self.assertLess(len(self.slots(g)), num_stacks)
                 before = g.current_window
                 self.press(g, key)
                 self.assertEqual(len(self.slots(g)), num_stacks)
@@ -249,6 +350,7 @@ class AllFullscreenTest(LayoutTest):
             w = FakeWindow(name)
             w.state = "fullscreen"
             g.add(w)
+        self.assertLess(len(self.slots(g)), num_stacks)
         return g
 
     def test_keys_after_closing_the_focused_window(self):

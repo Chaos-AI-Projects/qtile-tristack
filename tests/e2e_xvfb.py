@@ -93,7 +93,7 @@ class Windows:
         return w
 
     def close(self, w):
-        self.conn.core.UnmapWindow(w)
+        self.conn.core.DestroyWindow(w)
         self.conn.flush()
         time.sleep(0.7)
 
@@ -133,6 +133,19 @@ def scenario(c):
         check(f"{key}: the focused window is on screen", c.window[after].is_visible())
         if key != "next":
             check(f"{key}: the focus stays on its window", after == before, (before, after))
+
+    while c.windows():
+        x.close(c.windows()[0]["id"])
+    while c.layout.info()["stacks"]["size"] < 3:
+        c.layout.add()
+    first, second, third = x.open(), x.open(), x.open()
+    for w in (first, third):
+        c.window[w].focus()
+        check("the window takes the focus", c.window.info()["id"] == w)
+    x.close(third)
+    now = c.window.info()["id"]
+    check("closing a window gives the focus back to the one before it",
+          now == first, (now, [first, second, third]))
 
 
 def main():

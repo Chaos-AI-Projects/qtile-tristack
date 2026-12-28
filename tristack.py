@@ -144,17 +144,24 @@ class _StackMgr(_ClientList):
       if c not in self.visibles:
         self.visibles.append(c)
 
-  def remove(self, client):
+  def remove(self, client, previous=None):
+    """Remove client and return the window to focus: previous, if there is one."""
     # Qtile also calls this for a floating window that went fullscreen. That
     # window was never added here.
     if client not in self.clients:
-      return None
+      return previous
     if client in self.visibles:
-      self.visibles.remove(client)
+      if previous in self.clients and previous not in self.visibles:
+        self.visibles[self.visibles.index(client)] = previous
+      else:
+        self.visibles.remove(client)
     self.clients.remove(client)
-    # keep the index on a client when the last one goes
-    self.current_index = min(self.current_index, max(0, len(self.clients) - 1))
-    return self.current_client
+    if previous in self.clients:
+      self.current_client = previous
+    else:
+      # keep the index on a client when the last one goes
+      self.current_index = min(self.current_index, len(self.clients) - 1)
+    return previous or self.current_client
 
   def trunc(self):
     if len(self.visibles)>self.num_stacks:
@@ -297,8 +304,15 @@ class TriStack(Layout):
   def add_client(self, client):
     self.stacks.add_client(client)
 
+  def previous_window(self):
+    # Qtile takes a closed window out of the history before it calls remove
+    for win in reversed(self.group.focus_history):
+      if not win.minimized:
+        return win
+    return None
+
   def remove(self, client):
-    return self.stacks.remove(client)
+    return self.stacks.remove(client, self.previous_window())
 
   def find_stack_pos(self, client):
     # ◻ ◧ ◨ ◳ ◲

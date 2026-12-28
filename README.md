@@ -26,6 +26,9 @@ On a screen that is taller than it is wide, the first split is top and bottom in
 A new window takes a free slot if there is one. Otherwise it takes the first slot, and the window
 that was there is hidden.
 
+When you close the focused window, the focus goes back to the window that had it before. If that
+window is hidden, it takes the slot of the closed one.
+
 ## Install
 
 Copy `tristack.py` next to your `config.py`:
